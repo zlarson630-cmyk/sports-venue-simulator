@@ -1641,7 +1641,28 @@
     }
     return stage;
   }
-  const TICKET_PRICE=5;
+  // Prices belong to each saved park; the current game snapshots them at opening.
+  const priceValue=(n,fallback=5,max=50)=>typeof n==="number"&&Number.isInteger(n)&&n>=0&&n<=max?n:fallback;
+  let ticketPrice=5,concessionPrice=5,gameTicketPrice=5,gameConcessionPrice=5;
+  const ticketControl=document.getElementById("ticketPrice"),concessionControl=document.getElementById("concessionPrice");
+  function syncPrices(){
+    ticketControl.value=String(ticketPrice);concessionControl.value=String(concessionPrice);
+    document.getElementById("openGates").textContent="▶ Open gates · $"+ticketPrice+" admission";
+    document.getElementById("priceEstimate").textContent="Suggested attendance: "+Math.round(ticketDemand(ticketPrice)*100)+"% of your target before seating limits.";
+  }
+  // At the original $5 price, prior attendance is unchanged. Higher prices
+  // reduce demand smoothly to a floor of 20%; food willingness varies by fan.
+  const ticketDemand=price=>Math.max(.2,1-Math.max(0,price-5)*.025);
+  const foodBudget=(index,persona)=>5+(index*7%13)+(persona==="foodie"?5:0);
+  for(const [control,kind] of [[ticketControl,"ticket"],[concessionControl,"concession"]]){
+    control.onchange=()=>{
+      const n=control.value.trim()===""?NaN:Number(control.value);
+      if(!Number.isInteger(n)||n<0||n>50){syncPrices();toast("Enter a whole dollar amount from $0 to $50.");return;}
+      if(kind==="ticket")ticketPrice=n;else concessionPrice=n;
+      syncPrices();store();toast(fanActive?"Prices updated for the next game":"Park prices updated");
+    };
+  }
+  syncPrices();
   let gateAdmissions=0, gateRevenue=0;
   const attendanceChoice=n=>[100,250,500,1000].includes(n)?n:({200:250,400:500,800:1000}[n]||100);
   let requestedFans=100, gameMinutes=5;
@@ -2234,6 +2255,11 @@
     const groundNode=fan.walkingRoute[groundIndex].node;
     const reachable=amenityServices.filter(r=>r.kind===kind&&r.parents.has(groundNode)&&(!arrivalNode||r.parents.get(groundNode)===null));
     if(arrivalNode&&!reachable.length)return false;
+    if(food&&reachable.length&&gameConcessionPrice>(fan.foodBudget??50)){
+      fan[wait]="food is too expensive";fan[retry]=15;
+      if(!fan.reportedFoodPrice){fan.reportedFoodPrice=true;fanThought(fan,"Food prices are too high",-6,"price");}
+      return false;
+    }
     if(reachable.length&&reachable.every(r=>r.active>=r.capacity||r.earlyFood)){fan[wait]="waiting for space at a "+(food?"food stand":"restroom");fan[retry]=1;return false;}
     const choices=reachable.filter(r=>r.active<r.capacity&&!r.earlyFood&&(!arrivalNode||r.active<(r.line?1:RESTROOM_STALLS))).map(room=>({room,cost:room.costs.get(groundNode)+(room.queue.length+room.using.size)*2+(food&&room.product!==fanFoodType(fan)?5:0)})).sort((a,b)=>a.cost-b.cost);
     if(!choices.length){fan[blocked]=true;fan[wait]="no reachable "+(food?"food stand":"restroom");fan[retry]=10;return false;}
@@ -2300,7 +2326,7 @@
   function advanceNeeds(step,moveFan=()=>{}){
     for(const room of amenityServices){
       for(const fan of [...room.using]){fan.serviceSeconds-=step;if(fan.serviceSeconds>0)continue;
-        if(room.kind==="concession"&&!fan.foodPaid){fan.foodPaid=true;fan.hunger=0;foodSales++;fan.foodPurchases=(fan.foodPurchases||0)+1;concessionRevenue+=5;pendingFoodRevenue+=5;fanThought(fan,fanFoodType(fan)===room.product?"Found a favorite ballpark snack!":room.product==="iceCream"?"Enjoyed some ice cream!":room.product==="drinks"?"Got a refreshing drink!":"Enjoyed the ballpark food",fan.persona==="foodie"?6:4,"food");}
+        if(room.kind==="concession"&&!fan.foodPaid){fan.foodPaid=true;fan.hunger=0;foodSales++;fan.foodPurchases=(fan.foodPurchases||0)+1;fan.foodSpent=(fan.foodSpent||0)+gameConcessionPrice;concessionRevenue+=gameConcessionPrice;pendingFoodRevenue+=gameConcessionPrice;fanThought(fan,fanFoodType(fan)===room.product?"Found a favorite ballpark snack!":room.product==="iceCream"?"Enjoyed some ice cream!":room.product==="drinks"?"Got a refreshing drink!":"Enjoyed the ballpark food",fan.persona==="foodie"?6:4,"food");}
         const corridor=new Set(fan.walkingRoute.filter(p=>/^(r:|corner:|t:|l:)/.test(p.node)).map(p=>p.node));
         if(fans.some(f=>f!==fan&&(f.activity==="returning to seat"||["to restroom","to concession"].includes(f.activity)||
           fan.tripFromArrival&&(f.activity==="arriving"||f.activity==="taking in the view"))&&
@@ -2370,7 +2396,7 @@
     "using restroom":"Using restroom","buying food":"Buying food",
     "returning to seat":"Returning to seat"
   }[fan.activity]||fan.activity||"Exploring");
-  const guestSpending=fan=>({admission:fan.paid?TICKET_PRICE:0,food:(fan.foodPurchases||0)*5});
+  const guestSpending=fan=>({admission:fan.paid?(fan.admissionPaid??gameTicketPrice):0,food:fan.foodSpent??((fan.foodPurchases||0)*gameConcessionPrice)});
   function renderGuestManager(force=false){
     const panel=document.getElementById("guestManager");
     if(!panel||panel.hidden)return;
@@ -2460,7 +2486,7 @@
     disconnectedSections=new Set(Object.entries(tiles).filter(([k,v])=>seatCapacity(v)&&!sections.some(s=>s.key===k)).map(([k])=>k));
     fanUnreachable=total-reachableCapacity;
     if(!sections.length) {draw();fanStatus("No gate-to-seat route. Hover a stair to see the cause; highlighted entrance tiles need connected walkways. Raised entrances need matching-height landings.");return;}
-    GAME_SECONDS=gameMinutes*60;fanPlanned=Math.min(requestedFans,reachableCapacity);fanElapsed=0;arrivalElapsed=0;departureElapsed=0;fanPhase="game";firstPitchSeated=null;firstInningSeated=null;gateAdmissions=0;gateRevenue=0;fans=[];updateGameDayDisplay();
+    GAME_SECONDS=gameMinutes*60;gameTicketPrice=ticketPrice;gameConcessionPrice=concessionPrice;fanPlanned=Math.min(Math.max(1,Math.floor(requestedFans*ticketDemand(gameTicketPrice))),reachableCapacity);fanElapsed=0;arrivalElapsed=0;departureElapsed=0;fanPhase="game";firstPitchSeated=null;firstInningSeated=null;gateAdmissions=0;gateRevenue=0;fans=[];updateGameDayDisplay();
     const plan=partySeatPlan(sections,fanPlanned),traffic=new Map();let routeTraffic=new Map();
     for(let i=0;i<plan.length;i++) {
       const {section,slot,partyId,start}=plan[i];
@@ -2480,7 +2506,7 @@
       const walkingRoute=slot.routeFor(routeTraffic);
       for(const p of walkingRoute)traffic.set(p.node,(traffic.get(p.node)||0)+1);
       const route=laneRoute(seatRoute(arrival,walkingRoute,target)),initialNeed=20+Math.random()*40;
-      fans.push({persona:FAN_PERSONAS[(partyId+i)%FAN_PERSONAS.length],favoriteFood:FAN_FOODS[(partyId+i)%FAN_FOODS.length],moodImpact:0,thoughts:[],walkingRoute,seatTarget:target,rowNode:walkingRoute.at(-1).node,bathroomNeed:needsRate===0?0:i%13===4?82:initialNeed,bathroomVisits:0,hunger:needsRate===0?0:i%13===8?82:20+(i%7)*5,foodVisits:0,activity:"arriving",route,index:0,x:route[0].x,y:route[0].y,feet:0,standSeat:section.type!=="bleacher",start,partyId,partySize:plan.filter(p=>p.partyId===partyId).length,col,spawned:false,exited:false,seated:false,paid:false,gateIndex:arrival.findIndex(p=>p.x===8.5&&p.y===4.5),row,sectionKey:section.key,seat,color:["#df5853","#f4cc5c","#5c90d3","#eee9d4"][partyId%4]});
+      fans.push({persona:FAN_PERSONAS[(partyId+i)%FAN_PERSONAS.length],favoriteFood:FAN_FOODS[(partyId+i)%FAN_FOODS.length],moodImpact:0,thoughts:[],foodBudget:foodBudget(i,FAN_PERSONAS[(partyId+i)%FAN_PERSONAS.length]),admissionPaid:0,foodSpent:0,walkingRoute,seatTarget:target,rowNode:walkingRoute.at(-1).node,bathroomNeed:needsRate===0?0:i%13===4?82:initialNeed,bathroomVisits:0,hunger:needsRate===0?0:i%13===8?82:20+(i%7)*5,foodVisits:0,activity:"arriving",route,index:0,x:route[0].x,y:route[0].y,feet:0,standSeat:section.type!=="bleacher",start,partyId,partySize:plan.filter(p=>p.partyId===partyId).length,col,spawned:false,exited:false,seated:false,paid:false,gateIndex:arrival.findIndex(p=>p.x===8.5&&p.y===4.5),row,sectionKey:section.key,seat,color:["#df5853","#f4cc5c","#5c90d3","#eee9d4"][partyId%4]});
     }
     // A pause must not let another fan overtake into the same narrow stair
     // or row. Only the last arrival assigned to a corridor may stop.
@@ -2501,7 +2527,7 @@
     prepareAmenities();completedBathroomTrips=0;selectedFan=null;concessionRevenue=0;foodSales=0;pendingFoodRevenue=0;
     document.getElementById("fanPicker").innerHTML=`<option value="">Choose a fan…</option>`+fans.map((f,i)=>`<option value="${i}">Fan ${i+1} · Party ${f.partyId+1}</option>`).join("");
     document.getElementById("fanPicker").value="";
-    fanActive=true;guestViewTick=-1;updateGameDayDisplay();renderGuestManager(true);fanStatus(`Gates open · Pregame · ${GAME_SECONDS/60}:00 remaining · $5 admission. Fans are walking to their seats.`);
+    fanActive=true;guestViewTick=-1;updateGameDayDisplay();renderGuestManager(true);fanStatus(`Gates open · Pregame · ${GAME_SECONDS/60}:00 remaining · $${gameTicketPrice} admission. Fans are walking to their seats.`);
     let last=null;const run=++fanFrame;
     const frame=now=>{
       if(!fanActive||run!==fanFrame)return;
@@ -2846,7 +2872,7 @@
           if(length<=travel+1e-9) {
             fan.index++;
             if(fanPhase!=="exiting"&&!fan.paid&&fan.index>=fan.gateIndex) {
-              fan.paid=true;gateAdmissions++;gateRevenue+=TICKET_PRICE;collected+=TICKET_PRICE;
+              fan.paid=true;fan.admissionPaid=gameTicketPrice;gateAdmissions++;gateRevenue+=gameTicketPrice;collected+=gameTicketPrice;if(gameTicketPrice>=18)fanThought(fan,"Tickets felt expensive",-4,"price");
             }
             if(fan.index===fan.scenicMergeIndex)delete fan.scenicMergeIndex;
             if(next.pause&&fanPhase==="game"){
@@ -3494,7 +3520,7 @@
   const PARKS_KEY=storagePrefix+"svs.parks.v1",ACTIVE_KEY=storagePrefix+"svs.activePark.v1";
   let activeParkId=null,parkRecords=[];
   const marinelliGrandstandId = "marinelli-grandstand";
-  const parkPayload=()=>({version:2,fieldRevision:7,entranceRevision:1,seatingRevision:2,wallFinishRevision:1,gameMinutes,requestedFans,tiles,edges,infillDecks,underlays,groundConcrete,money,team});
+  const parkPayload=()=>({version:2,fieldRevision:7,entranceRevision:1,seatingRevision:2,wallFinishRevision:1,gameMinutes,requestedFans,ticketPrice,concessionPrice,tiles,edges,infillDecks,underlays,groundConcrete,money,team});
   function marinelliGrandstandPark() {
     const saved = parkRecords.find(p=>p.id===marinelliGrandstandId);
     if (saved) return saved;
@@ -3531,7 +3557,7 @@
 
     const cost = Object.values(layout).reduce((sum,item)=>sum+prices[item.type],0);
     const data = {...parkPayload(),tiles:layout,edges:{},infillDecks:{},underlays:{},
-      groundConcrete:{},money:500000-cost,team:{...defaultTeam},gameMinutes:5,requestedFans:100};
+      groundConcrete:{},money:500000-cost,team:{...defaultTeam},gameMinutes:5,requestedFans:100,ticketPrice:5,concessionPrice:5};
     validatePark(data);
     const record = {id:marinelliGrandstandId,name:"Marinelli Grandstand",updatedAt:Date.now(),data};
     const next = [...parkRecords,record];
@@ -3567,7 +3593,7 @@
     if(fanActive)endFanTest("Changed parks; fan test ended.");
     tiles=park.tiles;infillDecks=park.infillDecks;underlays=park.underlays;
     groundConcrete=park.groundConcrete;edges=park.edges;money=park.money;team=park.team;
-    gameMinutes=park.gameMinutes;gameMinutesControl.value=String(gameMinutes);
+    gameMinutes=park.gameMinutes;gameMinutesControl.value=String(gameMinutes);ticketPrice=park.ticketPrice;concessionPrice=park.concessionPrice;syncPrices();
     requestedFans=park.requestedFans;fanCountControl.value=String(requestedFans);
     history=[];
     if(!park.entranceRevision&&Object.values(tiles).some(isPath))connectLegacyGate();
@@ -3635,7 +3661,7 @@
     if(!name.trim()){toast("Park name cannot be empty");return;}
     if(!store())return;
     const record={id:parkId(),name:name.trim().slice(0,70),updatedAt:Date.now(),
-      data:{...parkPayload(),tiles:{},edges:{},infillDecks:{},underlays:{},groundConcrete:{},money:500000}};
+      data:{...parkPayload(),tiles:{},edges:{},infillDecks:{},underlays:{},groundConcrete:{},money:500000,ticketPrice:5,concessionPrice:5}};
     try {
       // Persist the new slot before changing the currently loaded park.
       validatePark(record.data);parkRecords.push(record);saveRecords();
@@ -3693,7 +3719,7 @@
       const park=validatePark(current.data);
       tiles=park.tiles;infillDecks=park.infillDecks;underlays=park.underlays;
       groundConcrete=park.groundConcrete;edges=park.edges;money=park.money;team=park.team;
-      gameMinutes=park.gameMinutes;gameMinutesControl.value=String(gameMinutes);
+      gameMinutes=park.gameMinutes;gameMinutesControl.value=String(gameMinutes);ticketPrice=park.ticketPrice;concessionPrice=park.concessionPrice;syncPrices();
       requestedFans=park.requestedFans;fanCountControl.value=String(requestedFans);
       if(!park.entranceRevision&&Object.values(tiles).some(isPath))connectLegacyGate();
       store();renderParkMenu();parkMenu.hidden=openGrandstandOnLoad;
@@ -3930,7 +3956,7 @@
     update(); draw();
     if(t==="inspectFan")toast("Click a fan during a game to see hunger, bathroom need and activity. Esc closes.");
     if(decorationTypes.includes(t))toast(t==="tree"?"Decorative tree · one ground tile · R changes its shape. Keep walkways clear.":"Bronze baseball-player statue · one ground tile · R turns it 45°. Place beside a walkway.");
-    if(t==="concession")toast("Food stand: $5 meals, one customer at a time. Connect an adjoining ground walkway to the gate.");
+    if(t==="concession")toast("Food stand: $"+concessionPrice+" meals, one customer at a time. Connect an adjoining ground walkway to the gate.");
     if (t === "bleacher") toast("Gold arrow = fans face this way. R rotates before placement.");
     document
       .querySelectorAll("[data-tool]")
@@ -4158,11 +4184,11 @@
       if(k!==key(x,y)||v!==true||concreteError(x,y))throw Error("Invalid ground concrete tile");
       cleanConcrete[k]=true;
     }
-    return { groundConcrete:cleanConcrete, gameMinutes:[1,2,5,10].includes(saved.gameMinutes)?saved.gameMinutes:5, requestedFans:attendanceChoice(saved.requestedFans), tiles: clean, edges: cleanEdges, infillDecks:cleanInfills, underlays:cleanUnderlays, money: cash, team:cleanTeam,entranceRevision:saved.entranceRevision||0 };
+    return { groundConcrete:cleanConcrete, gameMinutes:[1,2,5,10].includes(saved.gameMinutes)?saved.gameMinutes:5, requestedFans:attendanceChoice(saved.requestedFans),ticketPrice:priceValue(saved.ticketPrice),concessionPrice:priceValue(saved.concessionPrice), tiles: clean, edges: cleanEdges, infillDecks:cleanInfills, underlays:cleanUnderlays, money: cash, team:cleanTeam,entranceRevision:saved.entranceRevision||0 };
   }
   document.getElementById("export").onclick = () => {
     const blob = new Blob(
-        [JSON.stringify({ version: 2, fieldRevision: 7, entranceRevision:1, seatingRevision:2, wallFinishRevision:1, gameMinutes, requestedFans, tiles, edges, infillDecks, underlays, groundConcrete, money, team }, null, 2)],
+        [JSON.stringify({ version: 2, fieldRevision: 7, entranceRevision:1, seatingRevision:2, wallFinishRevision:1, gameMinutes, requestedFans, ticketPrice, concessionPrice, tiles, edges, infillDecks, underlays, groundConcrete, money, team }, null, 2)],
         { type: "application/json" },
       ),
       url = URL.createObjectURL(blob),
@@ -4186,7 +4212,7 @@
         tiles = park.tiles;infillDecks=park.infillDecks;underlays=park.underlays;groundConcrete=park.groundConcrete;
         edges = park.edges;
         money = park.money;
-        team=park.team;gameMinutes=park.gameMinutes;gameMinutesControl.value=String(gameMinutes);requestedFans=park.requestedFans;fanCountControl.value=String(requestedFans);
+        team=park.team;gameMinutes=park.gameMinutes;gameMinutesControl.value=String(gameMinutes);ticketPrice=park.ticketPrice;concessionPrice=park.concessionPrice;syncPrices();requestedFans=park.requestedFans;fanCountControl.value=String(requestedFans);
         if(!park.entranceRevision&&Object.values(tiles).some(isPath))connectLegacyGate();
         store();
         update();

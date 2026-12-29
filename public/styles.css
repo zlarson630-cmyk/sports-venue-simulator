@@ -478,3 +478,5 @@ button:focus-visible {
 .park-save-actions{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
 .park-save-actions button{font-size:11px;padding:7px 9px}
 @media(max-width:700px){.park-menu{padding:10px;align-items:flex-start}.park-menu-panel{padding:16px;max-height:none}.park-save-card{align-items:stretch;flex-direction:column}.park-save-actions{justify-content:flex-start}}
+
+.park-prices{border:1px solid #b9c7b2;border-radius:6px;padding:10px;margin:8px 0 14px}.park-prices strong{display:block;margin-bottom:6px}.park-prices label{display:block;margin-top:8px}.park-prices input{box-sizing:border-box;width:100%;padding:7px;margin:4px 0 0;border:1px solid #a9b6a7;border-radius:4px;font:inherit}.park-prices p{margin:7px 0 0}
