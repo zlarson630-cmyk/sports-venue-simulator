@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
     />
     <title>Sports Venue Simulator — v0.49.0</title>
-    <link rel="stylesheet" href="styles.css?v=0.49.0-main-menu" />
+    <link rel="stylesheet" href="styles.css?v=0.49.1-pricing" />
   </head>
   <body>
     <header>
@@ -146,6 +146,10 @@
           <button class="smallbtn" id="demoSideEntry" style="width:100%;margin-bottom:6px">Build side-entry demo · up to $10,100</button>
           <button class="smallbtn" id="demoStands" style="width:100%;margin-bottom:6px">Build stand demo · up to $11,100</button>
           <button class="smallbtn" id="demoFans" style="width:100%">Build demo route · up to $2,000</button>
+          <div class="park-prices"><strong>Park pricing</strong>
+          <label for="ticketPrice">Ticket price ($)</label><input id="ticketPrice" type="number" min="0" max="50" step="1" value="5">
+          <label for="concessionPrice">Food &amp; drink price ($)</label><input id="concessionPrice" type="number" min="0" max="50" step="1" value="5">
+          <p id="priceEstimate" class="foot"></p><p class="foot">Prices apply to the next game. Expensive tickets reduce demand; guests can skip overpriced food.</p></div>
           <label for="gameMinutes">Game length</label>
           <select id="gameMinutes" style="width:100%;padding:10px;margin:8px 0" aria-describedby="fanCountHelp"><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option></select>
           <label for="fanCount">Fans per game</label>
@@ -313,7 +317,7 @@
       </ol>
       <form method="dialog"><button class="smallbtn">Got it</button></form>
     </dialog>
-    <script src="game.js?v=0.49.0-fan-life-2" defer></script>
+    <script src="game.js?v=0.49.1-pricing" defer></script>
     <script src="tutorial.js" defer></script>
   </body>
 </html>
